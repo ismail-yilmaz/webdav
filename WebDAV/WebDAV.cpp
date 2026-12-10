@@ -12,6 +12,14 @@ constexpr const char *sLockRequest =
 									"<D:owner><D:href>%s</D:href></D:owner>"
 									"</D:lockinfo>";
 
+String FormatLockToken(const String& lock_token)
+{
+	String tok = TrimBoth(lock_token);
+	if(!tok.StartsWith("<"))
+		tok = "<" + tok + ">";
+	return tok;
+}
+
 }
 
 WebDAVRequest::WebDAVRequest()
@@ -23,15 +31,18 @@ WebDAVRequest::WebDAVRequest(const String& host, int port)
 {
 	Host(host);
 	Port(port);
+	SSL(port == 443);
 }
 
 WebDAVRequest::~WebDAVRequest()
 {
 }
 
-void WebDAVRequest::StartGetDAVOptions()
+void WebDAVRequest::StartGetDAVOptions(const String& path)
 {
 	New();
+	if(!IsNull(path))
+		Path(path);
 	Method(HttpRequest::METHOD_OPTIONS, "OPTIONS");
 }
 
@@ -78,9 +89,16 @@ void WebDAVRequest::StartSaveFile(const String& path, Stream& in, const String& 
 
 void WebDAVRequest::StartDelete(const String& path)
 {
+	StartDelete(path, Null);
+}
+
+void WebDAVRequest::StartDelete(const String& path, const String& etag)
+{
 	New();
 	Path(path);
 	Method(HttpRequest::METHOD_DELETE);
+	if(!IsNull(etag))
+		Header("If-Match", etag);
 }
 
 void WebDAVRequest::StartMakeDir(const String& path)
@@ -95,10 +113,10 @@ void WebDAVRequest::StartCopy(const String& from, const String& to, bool overwri
 	New();
 	Path(from);
 	Method(HttpRequest::METHOD_PUT, "COPY");
-    Header("Destination", to);
-    Header("Overwrite", overwrite ? "T" : "F");
-    if(depth >= 0)
-        Header("Depth", depth == 0 ? "0" : "infinity");
+	Header("Destination", to);
+	Header("Overwrite", overwrite ? "T" : "F");
+	if(depth >= 0)
+		Header("Depth", depth == 0 ? "0" : "infinity");
 }
 
 void WebDAVRequest::StartMove(const String& from, const String& to, bool overwrite)
@@ -106,8 +124,8 @@ void WebDAVRequest::StartMove(const String& from, const String& to, bool overwri
 	New();
 	Path(from);
 	Method(HttpRequest::METHOD_PUT, "MOVE");
-    Header("Destination", to);
-    Header("Overwrite", overwrite ? "T" : "F");
+	Header("Destination", to);
+	Header("Overwrite", overwrite ? "T" : "F");
 }
 
 void WebDAVRequest::StartPropFind(const String& path, int depth, const String& props)
@@ -115,9 +133,11 @@ void WebDAVRequest::StartPropFind(const String& path, int depth, const String& p
 	New();
 	Path(path);
 	Method(HttpRequest::METHOD_POST, "PROPFIND");
-	Header("Depth", AsString(depth));
-	ContentType("application/xml; charset=utf-8");
-	PostData(props);
+	Header("Depth", depth < 0 ? "infinity" : AsString(depth));
+	if(!IsNull(props)) {
+		ContentType("application/xml; charset=utf-8");
+		PostData(props);
+	}
 }
 
 void WebDAVRequest::StartPropPatch(const String& path, const String& xml)
@@ -135,10 +155,10 @@ void WebDAVRequest::StartLock(const String& path, int timeout, const String& own
 	Path(path);
 	Method(HttpRequest::METHOD_POST, "LOCK");
 	ContentType("application/xml; charset=utf-8");
-    Header("Timeout", Format("Second-%d", timeout));
-    String ownerinfo = IsNull(owner) ? "" : owner;
-    String lockscope = exclusive ? "exclusive" : "shared";
-    String req = Format(sLockRequest, lockscope, ownerinfo);
+	Header("Timeout", Format("Second-%d", timeout));
+	String ownerinfo =  DeXml(owner);
+	String lockscope = exclusive ? "exclusive" : "shared";
+	String req = Format(sLockRequest, lockscope, ownerinfo);
 	PostData(req);
 }
 
@@ -147,7 +167,7 @@ void WebDAVRequest::StartUnlock(const String& path, const String& lock_token)
 	New();
 	Path(path);
 	Method(HttpRequest::METHOD_POST, "UNLOCK");
-	Header("Lock-Token", Format("<%s>", lock_token));
+	Header("Lock-Token", FormatLockToken(lock_token));
 }
 
 void WebDAVRequest::StartRefreshLock(const String& path, const String& lock_token, int timeout)
@@ -155,22 +175,22 @@ void WebDAVRequest::StartRefreshLock(const String& path, const String& lock_toke
 	New();
 	Path(path);
 	Method(HttpRequest::METHOD_POST, "LOCK");
-	Header("If", Format("(<%s>)", lock_token));
+	Header("If", "(" + FormatLockToken(lock_token) + ")");
 	Header("Timeout", Format("Second-%d", timeout));
 }
 
 void WebDAVRequest::StartReport(const String& path, const String& xmlquery)
 {
-    New();
-    Path(path);
-    Method(HttpRequest::METHOD_POST, "REPORT");
-    ContentType("application/xml; charset=utf-8");
-    PostData(xmlquery);
+	New();
+	Path(path);
+	Method(HttpRequest::METHOD_POST, "REPORT");
+	ContentType("application/xml; charset=utf-8");
+	PostData(xmlquery);
 }
 
-String WebDAVRequest::GetDAVOptions()
+String WebDAVRequest::GetDAVOptions(const String& path)
 {
-	StartGetDAVOptions();
+	StartGetDAVOptions(path);
 	Execute();
 	return HttpRequest::GetHeader("allow");
 }
@@ -211,7 +231,12 @@ bool WebDAVRequest::SaveFile(const String& path, Stream& in, const String& conte
 
 bool WebDAVRequest::Delete(const String& path)
 {
-	StartDelete(path);
+	return Delete(path, Null);
+}
+
+bool WebDAVRequest::Delete(const String& path, const String& etag)
+{
+	StartDelete(path, etag);
 	Execute();
 	return IsSuccess();
 }
@@ -246,6 +271,7 @@ String WebDAVRequest::PropFind(const String& path, int depth, const String& prop
 bool WebDAVRequest::PropPatch(const String& path, const String& xml)
 {
 	StartPropPatch(path, xml);
+	Execute();
 	return IsSuccess();
 }
 

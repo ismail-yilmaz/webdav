@@ -1,8 +1,7 @@
 description "WebDAV client-side library for U++\377";
 
 uses
-	Core,
-	Core/SSL;
+	Core;
 
 file
 	WebDAV.h,
